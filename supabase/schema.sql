@@ -1,0 +1,16 @@
+-- PULSE V3.1 secure database schema / migration
+create extension if not exists pgcrypto;
+create table if not exists public.profiles (id uuid primary key references auth.users(id) on delete cascade,xp integer not null default 0 check (xp >= 0),streak integer not null default 0 check (streak >= 0),last_day date,created_at timestamptz not null default now());
+create table if not exists public.goals (id uuid primary key default gen_random_uuid(),user_id uuid not null references auth.users(id) on delete cascade,title text not null check (char_length(title) between 1 and 160),why text not null default '',created_at timestamptz not null default now());
+create table if not exists public.tasks (id uuid primary key default gen_random_uuid(),user_id uuid not null references auth.users(id) on delete cascade,goal_id uuid references public.goals(id) on delete set null,title text not null check (char_length(title) between 1 and 240),due_date date not null,completed boolean not null default false,completed_at timestamptz,xp integer not null default 10 check (xp between 5 and 100),created_at timestamptz not null default now());
+alter table public.tasks add column if not exists priority text not null default 'Medium' check (priority in ('Low','Medium','High'));
+alter table public.tasks add column if not exists category text not null default 'Personal' check (char_length(category) between 1 and 60));
+create index if not exists goals_user_idx on public.goals(user_id); create index if not exists tasks_user_date_idx on public.tasks(user_id,due_date);
+alter table public.profiles enable row level security; alter table public.goals enable row level security; alter table public.tasks enable row level security;
+revoke all on public.profiles,public.goals,public.tasks from anon;
+grant select,insert,update on public.profiles to authenticated; grant select,insert,update,delete on public.goals to authenticated; grant select,insert,update,delete on public.tasks to authenticated;
+drop policy if exists profiles_owner_select on public.profiles; drop policy if exists profiles_owner_update on public.profiles; drop policy if exists profiles_owner_insert on public.profiles; drop policy if exists goals_owner_all on public.goals; drop policy if exists tasks_owner_all on public.tasks;
+create policy profiles_owner_select on public.profiles for select to authenticated using (id=auth.uid()); create policy profiles_owner_update on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid()); create policy profiles_owner_insert on public.profiles for insert to authenticated with check (id=auth.uid());
+create policy goals_owner_all on public.goals for all to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid()); create policy tasks_owner_all on public.tasks for all to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid());
+create or replace function public.handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$ begin insert into public.profiles(id) values(new.id) on conflict do nothing; return new; end; $$;
+drop trigger if exists on_auth_user_created on auth.users; create trigger on_auth_user_created after insert on auth.users for each row execute procedure public.handle_new_user();
